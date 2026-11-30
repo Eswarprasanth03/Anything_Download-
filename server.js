@@ -61,6 +61,13 @@ function createGuestRateLimiter(maxPerMinute) {
 }
 
 const analyzeLimiter = createGuestRateLimiter(config.GUEST_ANALYZE_RATE_LIMIT);
+const globalAnalyzeIpLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: config.GLOBAL_ANALYZE_RATE_LIMIT,
+    message: { error: "Too many analysis requests from this IP. Please wait a moment." },
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+});
 const downloadLimiter = createGuestRateLimiter(config.GUEST_DOWNLOAD_RATE_LIMIT);
 
 app.use((req, res, next) => {
@@ -80,6 +87,9 @@ app.get("/api/health", requireGuestSession, (req, res) => {
             ytdlp: {
                 ...status.ytdlp,
                 version: status.ytdlp.version ?? null,
+                nodeRuntimeDetected: Boolean(status.ytdlp.nodeRuntimeDetected),
+                ytDlpEjsDetected: Boolean(status.ytdlp.ytDlpEjsDetected),
+                jsChallengeReady: Boolean(status.ytdlp.jsChallengeReady),
             },
             ffmpeg: status.ffmpeg,
             galleryDl: status.galleryDl,
@@ -90,15 +100,26 @@ app.get("/api/health", requireGuestSession, (req, res) => {
     });
 });
 
-app.post("/api/analyze", requireGuestSession, analyzeLimiter, async (req, res) => {
-    try {
-        const { url, cookiesBrowser, cookiesTxt, contentType } = req.body || {};
-        const result = await analyzeUrl(url, { cookiesBrowser, cookiesTxt, contentType });
-        res.json(result);
-    } catch (err) {
-        res.status(400).json({ error: err.message || "Unable to analyze URL" });
+app.post(
+    "/api/analyze",
+    globalAnalyzeIpLimiter,
+    requireGuestSession,
+    analyzeLimiter,
+    async (req, res) => {
+        try {
+            const { url, cookiesBrowser, cookiesTxt, contentType } = req.body || {};
+            const result = await analyzeUrl(url, { cookiesBrowser, cookiesTxt, contentType });
+            res.json(result);
+        } catch (err) {
+            if (err.statusCode === 429 && err.retryAfterSeconds) {
+                res.setHeader("Retry-After", String(err.retryAfterSeconds));
+            }
+            res.status(err.statusCode || 400).json({
+                error: err.message || "Unable to analyze URL",
+            });
+        }
     }
-});
+);
 
 app.post("/api/downloads", requireGuestSession, downloadLimiter, async (req, res) => {
     try {
@@ -125,6 +146,9 @@ app.post("/api/downloads", requireGuestSession, downloadLimiter, async (req, res
         });
         res.status(202).json(serializeJob(job));
     } catch (err) {
+        if (err.statusCode === 429 && err.retryAfterSeconds) {
+            res.setHeader("Retry-After", String(err.retryAfterSeconds));
+        }
         res.status(err.statusCode || 400).json({ error: err.message || "Unable to start download" });
     }
 });
@@ -230,6 +254,7 @@ app.delete("/api/files/:name", requireGuestSession, (req, res) => {
 });
 
 if (require.main === module) {
+    getBinaryStatus();
     jobManager.startCleanupScheduler();
     app.listen(config.PORT, () => {
         console.log(

@@ -50,6 +50,7 @@ module.exports = {
     MAX_QUEUE_SIZE: parsePositiveInt(process.env.MAX_QUEUE_SIZE, 20),
     MAX_ACTIVE_PER_GUEST: parsePositiveInt(process.env.MAX_ACTIVE_PER_GUEST, 2),
     GUEST_ANALYZE_RATE_LIMIT: parsePositiveInt(process.env.GUEST_ANALYZE_RATE_LIMIT, 20),
+    GLOBAL_ANALYZE_RATE_LIMIT: parsePositiveInt(process.env.GLOBAL_ANALYZE_RATE_LIMIT, 30),
     GUEST_DOWNLOAD_RATE_LIMIT: parsePositiveInt(process.env.GUEST_DOWNLOAD_RATE_LIMIT, 10),
     MAX_DOWNLOAD_BYTES: parsePositiveInt(process.env.MAX_DOWNLOAD_BYTES, 200 * 1024 * 1024),
     MAX_GUEST_STORAGE_BYTES: parsePositiveInt(

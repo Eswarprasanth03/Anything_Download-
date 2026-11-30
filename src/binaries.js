@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 const config = require("./config");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -9,6 +9,8 @@ const VENV_BIN_DIR = path.join(ROOT_DIR, ".venv", "bin");
 
 let cachedYtDlpVersion = undefined;
 let cachedYtDlpVersionPath = null;
+let cachedRuntimeDiagnostics = undefined;
+let cachedRuntimeDiagnosticsKey = null;
 
 function isExecutableFile(filePath) {
     if (!filePath) return false;
@@ -88,9 +90,63 @@ function getYtDlpVersion(ytdlpPath = resolveYtDlpPath()) {
     return cachedYtDlpVersion;
 }
 
+function verifyYtDlpJsRuntime(ytdlpPath = resolveYtDlpPath()) {
+    if (!ytdlpPath) {
+        return { nodeRuntimeDetected: false, ytDlpEjsDetected: false };
+    }
+    const cacheKey = `${ytdlpPath}::${process.execPath}`;
+    if (cachedRuntimeDiagnostics !== undefined && cachedRuntimeDiagnosticsKey === cacheKey) {
+        return cachedRuntimeDiagnostics;
+    }
+
+    try {
+        const result = spawnSync(
+            ytdlpPath,
+            [
+                "--verbose",
+                "--ignore-config",
+                "--js-runtimes",
+                `node:${process.execPath}`,
+                "--simulate",
+                "invalid://probe",
+            ],
+            {
+                encoding: "utf8",
+                timeout: 15000,
+                stdio: ["ignore", "pipe", "pipe"],
+            }
+        );
+        const output = `${result.stdout || ""}\n${result.stderr || ""}`;
+        const runtimeMatch = output.match(/^\[debug\]\s*JS runtimes:\s*(.+)$/im);
+        const runtimeLine = runtimeMatch ? runtimeMatch[1].trim() : "";
+        const nodeRuntimeDetected = Boolean(
+            runtimeLine &&
+                /\bnode-\d+/i.test(runtimeLine) &&
+                !/\bnode\s*\(unavailable\)/i.test(runtimeLine)
+        );
+
+        const libsMatch = output.match(/^\[debug\]\s*Optional libraries:\s*(.+)$/im);
+        const libsLine = libsMatch ? libsMatch[1].trim() : "";
+        const ytDlpEjsDetected = Boolean(
+            libsLine &&
+                /\byt_dlp_ejs-\d+/i.test(libsLine) &&
+                !/\byt_dlp_ejs\s*\((?:missing|unavailable|not installed)\)/i.test(libsLine)
+        );
+
+        cachedRuntimeDiagnosticsKey = cacheKey;
+        cachedRuntimeDiagnostics = { nodeRuntimeDetected, ytDlpEjsDetected };
+    } catch {
+        cachedRuntimeDiagnosticsKey = cacheKey;
+        cachedRuntimeDiagnostics = { nodeRuntimeDetected: false, ytDlpEjsDetected: false };
+    }
+
+    return cachedRuntimeDiagnostics;
+}
+
 function getBinaryStatus() {
     const ytdlpPath = resolveYtDlpPath();
     const ytdlpVersion = getYtDlpVersion(ytdlpPath);
+    const { nodeRuntimeDetected, ytDlpEjsDetected } = verifyYtDlpJsRuntime(ytdlpPath);
     const ffmpegPath = resolveFfmpegPath();
     const galleryDlPath = resolveGalleryDlPath();
     const exposePaths = !config.PUBLIC_HOSTED_MODE;
@@ -99,6 +155,9 @@ function getBinaryStatus() {
         ytdlp: {
             available: Boolean(ytdlpPath),
             version: ytdlpVersion,
+            nodeRuntimeDetected,
+            ytDlpEjsDetected,
+            jsChallengeReady: Boolean(nodeRuntimeDetected && ytDlpEjsDetected),
             ...(exposePaths ? { path: ytdlpPath } : {}),
         },
         ffmpeg: {
@@ -130,5 +189,6 @@ module.exports = {
     resolveFfmpegPath,
     resolveGalleryDlPath,
     getYtDlpVersion,
+    verifyYtDlpJsRuntime,
     getBinaryStatus,
 };

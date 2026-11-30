@@ -5,6 +5,11 @@ const config = require("./config");
 const { resolveYtDlpPath, resolveGalleryDlPath, getYtDlpVersion } = require("./binaries");
 const { assertSafePublicUrl, safeFetch, validatePublicHttpUrl } = require("./ssrf");
 const { sanitizeFilename, parseContentDisposition } = require("./utils");
+const {
+    isYouTubeUrl,
+    youtubeCircuitBreaker,
+    youtubeAnalysisSingleflight,
+} = require("./youtubeProtection");
 
 const DEFAULT_HEADERS = {
     "User-Agent":
@@ -127,6 +132,11 @@ function formatExtractorError(rawMessage) {
     if (/429|too many requests|rate.?limit/i.test(msg)) {
         return "The source platform temporarily rate-limited requests. Please try again later.";
     }
+    if (/failed to extract any player response/i.test(msg)) {
+        return config.PUBLIC_HOSTED_MODE
+            ? "YouTube did not return a playable video response from this cloud server right now. Please try again later or run the app locally."
+            : "YouTube did not return a playable video response. Ensure yt-dlp is up to date (or select Browser Cookies in local mode) and try again.";
+    }
     if (/video unavailable|not available in your country|geo.?restricted|has been removed|404|not found/i.test(msg)) {
         return "This content is unavailable, deleted, or region-restricted on the source platform.";
     }
@@ -165,7 +175,14 @@ function buildCookieArgs(cookiesBrowser) {
 }
 
 function getYtDlpBaseArgs() {
-    const args = ["--js-runtimes", `node:${process.execPath}`];
+    const args = [
+        "--js-runtimes",
+        `node:${process.execPath}`,
+        "--extractor-retries",
+        "1",
+        "--retries",
+        "2",
+    ];
     if (process.env.YTDLP_SUPPRESS_WARNINGS === "true") {
         args.push("--no-warnings");
     }
@@ -258,7 +275,7 @@ function classifyYtDlpDiagnostics(rawStderr) {
 function logYtDlpFailure({ stage, url, stderr, exitCode = null, signal = null }) {
     const diag = classifyYtDlpDiagnostics(stderr);
     if (diag.signals.unsupportedUrl && !isKnownMediaHost(url)) {
-        return;
+        return diag;
     }
 
     let host = "unknown";
@@ -284,6 +301,7 @@ function logYtDlpFailure({ stage, url, stderr, exitCode = null, signal = null })
     };
 
     console.error(`[yt-dlp][${stage}] extraction failed ${JSON.stringify(payload)}`);
+    return diag;
 }
 
 async function resolveShareRedirect(urlStr) {
@@ -380,6 +398,16 @@ async function probeDirectHttp(urlStr) {
 }
 
 function runYtDlpJson(urlStr, { cookiesBrowser } = {}) {
+    const youtubeTarget = isYouTubeUrl(urlStr);
+    let breakerGeneration = null;
+    if (youtubeTarget) {
+        try {
+            breakerGeneration = youtubeCircuitBreaker.assertAllowed();
+        } catch (cooldownErr) {
+            return Promise.reject(cooldownErr);
+        }
+    }
+
     const ytdlpPath = resolveYtDlpPath();
     if (!ytdlpPath) {
         return Promise.reject(new Error("Media extractor (yt-dlp) is not available."));
@@ -404,13 +432,19 @@ function runYtDlpJson(urlStr, { cookiesBrowser } = {}) {
             (err, stdout, stderr) => {
                 if (err) {
                     const rawStderr = (stderr || err.message || "yt-dlp failed").trim();
-                    logYtDlpFailure({
+                    const diag = logYtDlpFailure({
                         stage: "analyze",
                         url: urlStr,
                         stderr: rawStderr,
                         exitCode: typeof err.code === "number" ? err.code : null,
                         signal: err.signal || null,
                     });
+                    if (isYouTubeUrl(urlStr)) {
+                        youtubeCircuitBreaker.recordFailure({
+                            signals: diag.signals,
+                            stderr: rawStderr,
+                        });
+                    }
                     const errorLines = rawStderr
                         .split(/\r?\n/)
                         .filter((line) => line.includes("ERROR:"))
@@ -420,6 +454,9 @@ function runYtDlpJson(urlStr, { cookiesBrowser } = {}) {
                 }
                 try {
                     const parsed = JSON.parse(stdout);
+                    if (youtubeTarget) {
+                        youtubeCircuitBreaker.recordSuccess(breakerGeneration);
+                    }
                     resolve(parsed);
                 } catch {
                     reject(new Error("Failed to parse media metadata from this link."));
@@ -720,6 +757,11 @@ async function analyzeUrl(rawUrl, options = {}) {
     const initialUrl = await assertSafePublicUrl(rawUrl);
     const urlStr = await resolveShareRedirect(initialUrl);
     const contentType = normalizeContentType(options.contentType);
+    const youtubeTarget = isYouTubeUrl(urlStr);
+
+    if (youtubeTarget) {
+        youtubeCircuitBreaker.assertAllowed();
+    }
 
     if (contentType === "webpage") {
         const { title: pageTitle, assets } = await extractWebpageAssets(urlStr);
@@ -842,7 +884,12 @@ async function analyzeUrl(rawUrl, options = {}) {
 
     let ytErrMessage = null;
     try {
-        const info = await runYtDlpJson(urlStr, options);
+        const singleflightKey = youtubeTarget
+            ? youtubeAnalysisSingleflight.buildKey(urlStr, options.cookiesBrowser)
+            : null;
+        const info = await youtubeAnalysisSingleflight.run(singleflightKey, () =>
+            runYtDlpJson(urlStr, options)
+        );
         const isCarousel = info._type === "playlist" && Array.isArray(info.entries);
         const primaryEntry = isCarousel ? info.entries[0] || info : info;
         const summary = summarizeMediaFormats(primaryEntry);
@@ -864,6 +911,9 @@ async function analyzeUrl(rawUrl, options = {}) {
             ...summary,
         };
     } catch (ytErr) {
+        if (youtubeTarget) {
+            throw ytErr;
+        }
         ytErrMessage = ytErr.message;
     }
 

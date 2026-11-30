@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/security.test.js && NODE_ENV=test ALLOW_TEST_LOCALHOST=1 node test/verify.js"
+    "test": "node test/security.test.js && node test/youtubeProtection.test.js && NODE_ENV=test ALLOW_TEST_LOCALHOST=1 node test/verify.js"
   },
   "dependencies": {
     "express": "^5.3.0",

@@ -22,6 +22,7 @@ const {
     logYtDlpFailure,
     DEFAULT_HEADERS,
 } = require("./analyzer");
+const { isYouTubeUrl, youtubeCircuitBreaker } = require("./youtubeProtection");
 const {
     ensureDirSync,
     sanitizeFilename,
@@ -211,6 +212,9 @@ class JobManager extends EventEmitter {
         validateCookieOptions({ cookiesBrowser, cookiesTxt });
         const cleanUrl = await assertSafePublicUrl(url);
         const normalizedType = normalizeContentType(contentType);
+        if (isYouTubeUrl(cleanUrl) && !forceDirect && normalizedType !== "webpage") {
+            youtubeCircuitBreaker.assertAllowed();
+        }
 
         storage.assertStorageQuota(guestId, 0);
 
@@ -334,7 +338,15 @@ class JobManager extends EventEmitter {
         const { forceDirect, contentType } = opts;
         const url = await resolveShareRedirect(opts.url);
         await assertSafePublicUrl(url);
-        const resolvedOpts = { ...opts, url, timeoutSignal };
+        const youtubeTarget = isYouTubeUrl(url);
+        let breakerGeneration = null;
+        if (youtubeTarget && !forceDirect && contentType !== "webpage") {
+            breakerGeneration = youtubeCircuitBreaker.assertAllowed();
+            if (!resolveYtDlpPath()) {
+                throw new Error("Media extractor (yt-dlp) is not available.");
+            }
+        }
+        const resolvedOpts = { ...opts, url, timeoutSignal, breakerGeneration };
 
         if (forceDirect || contentType === "webpage") {
             const probe = await probeDirectHttp(url);
@@ -450,6 +462,9 @@ class JobManager extends EventEmitter {
 
         let ytErr = null;
         const ytdlpPath = resolveYtDlpPath();
+        if (youtubeTarget && !ytdlpPath) {
+            throw new Error("Media extractor (yt-dlp) is not available.");
+        }
         if (ytdlpPath) {
             this.updateJob(id, {
                 mode: contentType === "audio" ? "audio" : "media",
@@ -462,6 +477,9 @@ class JobManager extends EventEmitter {
             } catch (err) {
                 ytErr = err;
                 if (this.getJob(id)?.status === "cancelled" || timeoutSignal.aborted) throw err;
+                if (youtubeTarget) {
+                    throw err;
+                }
                 if (contentType === "audio" || contentType === "video") {
                     const directProbe = probe || (await probeDirectHttp(url));
                     if (directProbe && directProbe.isDirectFile) {
@@ -849,6 +867,9 @@ class JobManager extends EventEmitter {
     _downloadWithYtDlp(id, guestId, opts, ytdlpPath) {
         const guestDir = storage.getGuestDir(guestId);
         const ffmpegPath = resolveFfmpegPath();
+        const expectedGeneration = Number.isInteger(opts.breakerGeneration)
+            ? opts.breakerGeneration
+            : youtubeCircuitBreaker.getGeneration();
         const { quality = "4k", container = "mp4", cookiesBrowser = "", customFilename = "" } = opts;
         const allowedContainers = new Set(["mp4", "mkv", "webm"]);
         const mergeFormat = allowedContainers.has(container) ? container : "mp4";
@@ -1032,13 +1053,19 @@ class JobManager extends EventEmitter {
 
                 if (code !== 0) {
                     fs.rmSync(stagingDir, { recursive: true, force: true });
-                    logYtDlpFailure({
+                    const diag = logYtDlpFailure({
                         stage: "download",
                         url: opts.url,
                         stderr: stderrBuffer,
                         exitCode: code,
                         signal: signal || null,
                     });
+                    if (isYouTubeUrl(opts.url)) {
+                        youtubeCircuitBreaker.recordFailure({
+                            signals: diag.signals,
+                            stderr: stderrBuffer,
+                        });
+                    }
                     const cleanErr = stderrBuffer
                         .split(/\r?\n/)
                         .filter((l) => l.includes("ERROR:"))
@@ -1046,6 +1073,10 @@ class JobManager extends EventEmitter {
                         .trim();
                     const errMsg = cleanErr || stderrBuffer.trim() || `yt-dlp exited with code ${code}`;
                     return reject(new Error(formatExtractorError(errMsg)));
+                }
+
+                if (isYouTubeUrl(opts.url)) {
+                    youtubeCircuitBreaker.recordSuccess(expectedGeneration);
                 }
 
                 let sourcePath = finalFilePath && fs.existsSync(finalFilePath) ? finalFilePath : null;

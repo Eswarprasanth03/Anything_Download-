@@ -7,6 +7,9 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const LOCAL_BIN_DIR = path.join(ROOT_DIR, "bin");
 const VENV_BIN_DIR = path.join(ROOT_DIR, ".venv", "bin");
 
+let cachedYtDlpVersion = undefined;
+let cachedYtDlpVersionPath = null;
+
 function isExecutableFile(filePath) {
     if (!filePath) return false;
     try {
@@ -63,8 +66,31 @@ function resolveGalleryDlPath() {
     return candidates.find(isExecutableFile) || null;
 }
 
+function getYtDlpVersion(ytdlpPath = resolveYtDlpPath()) {
+    if (!ytdlpPath) return null;
+    if (cachedYtDlpVersion !== undefined && cachedYtDlpVersionPath === ytdlpPath) {
+        return cachedYtDlpVersion;
+    }
+
+    try {
+        const version = execFileSync(ytdlpPath, ["--version"], {
+            encoding: "utf8",
+            timeout: 5000,
+            stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        cachedYtDlpVersionPath = ytdlpPath;
+        cachedYtDlpVersion = version || null;
+    } catch {
+        cachedYtDlpVersionPath = ytdlpPath;
+        cachedYtDlpVersion = null;
+    }
+
+    return cachedYtDlpVersion;
+}
+
 function getBinaryStatus() {
     const ytdlpPath = resolveYtDlpPath();
+    const ytdlpVersion = getYtDlpVersion(ytdlpPath);
     const ffmpegPath = resolveFfmpegPath();
     const galleryDlPath = resolveGalleryDlPath();
     const exposePaths = !config.PUBLIC_HOSTED_MODE;
@@ -72,6 +98,7 @@ function getBinaryStatus() {
     return {
         ytdlp: {
             available: Boolean(ytdlpPath),
+            version: ytdlpVersion,
             ...(exposePaths ? { path: ytdlpPath } : {}),
         },
         ffmpeg: {
@@ -102,5 +129,6 @@ module.exports = {
     resolveYtDlpPath,
     resolveFfmpegPath,
     resolveGalleryDlPath,
+    getYtDlpVersion,
     getBinaryStatus,
 };

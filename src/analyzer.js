@@ -2,7 +2,7 @@ const path = require("path");
 const { execFile } = require("child_process");
 const mime = require("mime-types");
 const config = require("./config");
-const { resolveYtDlpPath, resolveGalleryDlPath } = require("./binaries");
+const { resolveYtDlpPath, resolveGalleryDlPath, getYtDlpVersion } = require("./binaries");
 const { assertSafePublicUrl, safeFetch, validatePublicHttpUrl } = require("./ssrf");
 const { sanitizeFilename, parseContentDisposition } = require("./utils");
 
@@ -165,7 +165,125 @@ function buildCookieArgs(cookiesBrowser) {
 }
 
 function getYtDlpBaseArgs() {
-    return ["--js-runtimes", `node:${process.execPath}`];
+    const args = ["--js-runtimes", `node:${process.execPath}`];
+    if (process.env.YTDLP_SUPPRESS_WARNINGS === "true") {
+        args.push("--no-warnings");
+    }
+    return args;
+}
+
+function sanitizeDiagnosticUrl(rawUrl) {
+    try {
+        const parsed = new URL(rawUrl);
+        const host = parsed.hostname.toLowerCase();
+        const isYouTube =
+            host === "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host === "youtu.be";
+        const videoId = isYouTube ? parsed.searchParams.get("v") : null;
+        if (videoId && /^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+            return `${parsed.protocol}//${host}${parsed.pathname}?v=${videoId}`;
+        }
+        return `${parsed.protocol}//${host}${parsed.pathname}${parsed.search ? "?[redacted]" : ""}`;
+    } catch {
+        return "[invalid-url]";
+    }
+}
+
+function sanitizeDiagnosticText(rawText) {
+    let text = String(rawText || "");
+    if (!text) return "";
+
+    // Strip credentials and query parameters from any embedded URLs first
+    text = text.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+        const trailing = match.match(/[.,;)\]]+$/)?.[0] || "";
+        const clean = trailing ? match.slice(0, -trailing.length) : match;
+        return `${sanitizeDiagnosticUrl(clean)}${trailing}`;
+    });
+
+    // Redact HTTP auth / cookie headers
+    text = text.replace(
+        /(authorization|proxy-authorization|cookie|set-cookie|x-auth-[a-z0-9-]+)\s*[:=]\s*[^\r\n;,)]+/gi,
+        "$1: [REDACTED]"
+    );
+
+    // Redact Bearer / Basic tokens
+    text = text.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]");
+
+    // Redact token / cookie / credential key-value pairs
+    text = text.replace(
+        /\b(po_?token|pot|access_?token|refresh_?token|id_?token|token|auth|api_?key|signature|sig|lsig|sapisid|hsid|ssid|apisid|sid|psid|session(?:id)?|pass(?:word)?|secret|cookies?)\s*[=:]\s*([^\s&;"',)\r\n]+)/gi,
+        "$1=[REDACTED]"
+    );
+
+    // Redact local filesystem paths while preserving protocol slashes
+    text = text.replace(/(^|[\s("'=:])(\/[A-Za-z0-9._-]+(?:\/[^\s:"',;)]*)*)/gm, "$1<path>");
+    text = text.replace(/\b[A-Za-z]:\\[^\s"']+/g, "<path>");
+
+    return text.trim();
+}
+
+function classifyYtDlpDiagnostics(rawStderr) {
+    const raw = String(rawStderr || "");
+    const lines = raw
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+    const warnings = lines
+        .filter((line) => /\bWARNING:/i.test(line))
+        .slice(0, 10)
+        .map((line) => sanitizeDiagnosticText(line).slice(0, 300));
+    const errors = lines
+        .filter((line) => /\bERROR:/i.test(line))
+        .slice(0, 10)
+        .map((line) => sanitizeDiagnosticText(line).slice(0, 300));
+
+    return {
+        signals: {
+            botVerification: /confirm you.?re not a bot/i.test(raw),
+            loginRequired: /sign in|login required|authentication|cookies|age-restricted/i.test(raw),
+            poTokenRequired: /po.?token|gvs.*token|botguard|attestation|pot provider|get-pot/i.test(raw),
+            http403: /\b403\b|http error 403|forbidden/i.test(raw),
+            http429: /\b429\b|too many requests|rate.?limit/i.test(raw),
+            jsRuntime: /js.?runtime|javascript runtime|\bdeno\b|\bejs\b|n.?sig|signature/i.test(raw),
+            unsupportedUrl: /unsupported url/i.test(raw),
+        },
+        warnings,
+        errors,
+        stderrExcerpt: sanitizeDiagnosticText(raw).slice(0, 1200),
+    };
+}
+
+function logYtDlpFailure({ stage, url, stderr, exitCode = null, signal = null }) {
+    const diag = classifyYtDlpDiagnostics(stderr);
+    if (diag.signals.unsupportedUrl && !isKnownMediaHost(url)) {
+        return;
+    }
+
+    let host = "unknown";
+    try {
+        host = new URL(url).hostname.toLowerCase();
+    } catch {
+        host = "unknown";
+    }
+
+    const payload = {
+        stage,
+        ytdlpVersion: getYtDlpVersion() || "unknown",
+        host,
+        target: sanitizeDiagnosticUrl(url),
+        exitCode,
+        ...(signal ? { signal } : {}),
+        signals: diag.signals,
+        warnings: diag.warnings,
+        errors: diag.errors,
+        ...(diag.warnings.length === 0 && diag.errors.length === 0 && diag.stderrExcerpt
+            ? { stderrExcerpt: diag.stderrExcerpt }
+            : {}),
+    };
+
+    console.error(`[yt-dlp][${stage}] extraction failed ${JSON.stringify(payload)}`);
 }
 
 async function resolveShareRedirect(urlStr) {
@@ -270,7 +388,6 @@ function runYtDlpJson(urlStr, { cookiesBrowser } = {}) {
     const args = [
         ...getYtDlpBaseArgs(),
         "--dump-single-json",
-        "--no-warnings",
         "--no-playlist",
         "--skip-download",
         "--socket-timeout",
@@ -286,8 +403,20 @@ function runYtDlpJson(urlStr, { cookiesBrowser } = {}) {
             { maxBuffer: 25 * 1024 * 1024, timeout: 45000 },
             (err, stdout, stderr) => {
                 if (err) {
-                    const message = (stderr || err.message || "yt-dlp failed").trim();
-                    return reject(new Error(formatExtractorError(message)));
+                    const rawStderr = (stderr || err.message || "yt-dlp failed").trim();
+                    logYtDlpFailure({
+                        stage: "analyze",
+                        url: urlStr,
+                        stderr: rawStderr,
+                        exitCode: typeof err.code === "number" ? err.code : null,
+                        signal: err.signal || null,
+                    });
+                    const errorLines = rawStderr
+                        .split(/\r?\n/)
+                        .filter((line) => line.includes("ERROR:"))
+                        .join(" ")
+                        .trim();
+                    return reject(new Error(formatExtractorError(errorLines || rawStderr)));
                 }
                 try {
                     const parsed = JSON.parse(stdout);
@@ -820,5 +949,7 @@ module.exports = {
     getYtDlpBaseArgs,
     resolveShareRedirect,
     formatExtractorError,
+    sanitizeDiagnosticText,
+    logYtDlpFailure,
     DEFAULT_HEADERS,
 };

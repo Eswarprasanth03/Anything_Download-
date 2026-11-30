@@ -77,7 +77,10 @@ app.get("/api/health", requireGuestSession, (req, res) => {
     res.json({
         ok: true,
         binaries: {
-            ytdlp: status.ytdlp,
+            ytdlp: {
+                ...status.ytdlp,
+                version: status.ytdlp.version ?? null,
+            },
             ffmpeg: status.ffmpeg,
             galleryDl: status.galleryDl,
         },

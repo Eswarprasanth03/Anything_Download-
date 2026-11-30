@@ -19,6 +19,7 @@ const {
     getYtDlpBaseArgs,
     resolveShareRedirect,
     formatExtractorError,
+    logYtDlpFailure,
     DEFAULT_HEADERS,
 } = require("./analyzer");
 const {
@@ -868,7 +869,6 @@ class JobManager extends EventEmitter {
         const args = [
             ...getYtDlpBaseArgs(),
             "--no-playlist",
-            "--no-warnings",
             "--newline",
             "--progress",
             "--socket-timeout",
@@ -999,10 +999,16 @@ class JobManager extends EventEmitter {
                 this.controllers.delete(id);
                 opts.timeoutSignal?.removeEventListener("abort", killChild);
                 fs.rmSync(stagingDir, { recursive: true, force: true });
+                logYtDlpFailure({
+                    stage: "download",
+                    url: opts.url,
+                    stderr: err.message || "Failed to spawn yt-dlp",
+                    exitCode: typeof err.code === "number" ? err.code : null,
+                });
                 reject(err);
             });
 
-            child.on("close", (code) => {
+            child.on("close", (code, signal) => {
                 this.controllers.delete(id);
                 opts.timeoutSignal?.removeEventListener("abort", killChild);
                 if (stdoutBuffer.trim()) handleLine(stdoutBuffer);
@@ -1026,6 +1032,13 @@ class JobManager extends EventEmitter {
 
                 if (code !== 0) {
                     fs.rmSync(stagingDir, { recursive: true, force: true });
+                    logYtDlpFailure({
+                        stage: "download",
+                        url: opts.url,
+                        stderr: stderrBuffer,
+                        exitCode: code,
+                        signal: signal || null,
+                    });
                     const cleanErr = stderrBuffer
                         .split(/\r?\n/)
                         .filter((l) => l.includes("ERROR:"))

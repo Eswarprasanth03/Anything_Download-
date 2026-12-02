@@ -25,82 +25,129 @@
         </header>
 
         <main class="main-grid">
-            <section class="card input-card">
-                <form id="downloadForm" class="url-form">
-                    <label for="urlInput" class="sr-only">Link URL</label>
-                    <div class="url-row">
-                        <input
-                            id="urlInput"
-                            type="url"
-                            placeholder="Paste any URL (YouTube, Instagram, X/Twitter, PDF, ZIP, MP4, image...)"
-                            autocomplete="off"
-                            required
-                        />
-                        <button type="button" id="pasteBtn" class="btn btn-ghost" title="Paste from clipboard">Paste</button>
-                        <button type="button" id="analyzeBtn" class="btn btn-secondary">Inspect Link</button>
-                        <button type="submit" id="downloadBtn" class="btn btn-primary">Download Now</button>
+            <nav class="mode-tabs" role="tablist" aria-label="Downloader Mode">
+                <button type="button" id="tabUniversalBtn" class="mode-tab active" role="tab" aria-selected="true" data-mode="universal">Universal Downloader</button>
+                <button type="button" id="tabYoutubeBtn" class="mode-tab" role="tab" aria-selected="false" data-mode="youtube">YouTube &amp; Shorts</button>
+            </nav>
+
+            <div id="universalSection" class="mode-section">
+                <section class="card input-card">
+                    <form id="downloadForm" class="url-form">
+                        <label for="urlInput" class="sr-only">Link URL</label>
+                        <div class="url-row">
+                            <input
+                                id="urlInput"
+                                type="url"
+                                placeholder="Paste any URL (YouTube, Instagram, X/Twitter, PDF, ZIP, MP4, image...)"
+                                autocomplete="off"
+                                required
+                            />
+                            <button type="button" id="pasteBtn" class="btn btn-ghost" title="Paste from clipboard">Paste</button>
+                            <button type="button" id="analyzeBtn" class="btn btn-secondary">Inspect Link</button>
+                            <button type="submit" id="downloadBtn" class="btn btn-primary">Download Now</button>
+                        </div>
+
+                        <div class="content-type-bar">
+                            <div class="content-type-header">
+                                <span class="content-type-label">Content Type in Link</span>
+                                <span id="contentTypeHint" class="content-type-hint">Automatically detects video, image, audio, or direct file</span>
+                            </div>
+                            <div class="content-type-pills" id="contentTypePills" role="radiogroup" aria-label="Content Type">
+                                <button type="button" class="type-pill active" data-content-type="auto">Auto-Detect</button>
+                                <button type="button" class="type-pill" data-content-type="video">Video (4K / 1080p)</button>
+                                <button type="button" class="type-pill" data-content-type="image">Image / Photo</button>
+                                <button type="button" class="type-pill" data-content-type="audio">Audio (MP3)</button>
+                                <button type="button" class="type-pill" data-content-type="document">Document / File</button>
+                                <button type="button" class="type-pill" data-content-type="webpage">Webpage (HTML / Assets)</button>
+                            </div>
+                        </div>
+
+                        <div class="options-row">
+                            <div class="option-group" id="qualityGroup">
+                                <label for="qualitySelect">Target Quality</label>
+                                <select id="qualitySelect">
+                                    <option value="4k" selected>4K Ultra HD (up to 2160p)</option>
+                                    <option value="max">Max Available (4K / 8K)</option>
+                                    <option value="1440p">2K QHD (1440p)</option>
+                                    <option value="1080p">Full HD (1080p)</option>
+                                    <option value="720p">HD (720p)</option>
+                                    <option value="audio">Audio Only (MP3)</option>
+                                </select>
+                            </div>
+
+                            <div class="option-group" id="containerGroup">
+                                <label for="containerSelect">Video Format</label>
+                                <select id="containerSelect">
+                                    <option value="mp4" selected>MP4 (Universal)</option>
+                                    <option value="mkv">MKV (Best codec compatibility)</option>
+                                    <option value="webm">WEBM</option>
+                                </select>
+                            </div>
+
+                            <div class="option-group hidden" id="cookiesGroup">
+                                <label for="cookiesSelect">Browser Cookies (Local Dev Only)</label>
+                                <select id="cookiesSelect">
+                                    <option value="" selected>None (Public links)</option>
+                                    <option value="chrome">Google Chrome</option>
+                                    <option value="safari">Safari</option>
+                                    <option value="firefox">Firefox</option>
+                                    <option value="brave">Brave</option>
+                                    <option value="edge">Microsoft Edge</option>
+                                </select>
+                            </div>
+
+                            <div class="option-group">
+                                <label for="filenameInput">Custom Filename (optional)</label>
+                                <input id="filenameInput" type="text" placeholder="Auto-detect from link" />
+                            </div>
+                        </div>
+                    </form>
+
+                    <div id="statusBanner" class="status-banner hidden"></div>
+                </section>
+
+                <section id="previewCard" class="card preview-card hidden"></section>
+            </div>
+
+            <div id="youtubeSection" class="mode-section hidden">
+                <section class="card input-card">
+                    <form id="ytInspectForm" class="url-form" novalidate>
+                        <div class="section-header">
+                            <div>
+                                <h2>YouTube &amp; Shorts Downloader</h2>
+                                <p class="section-sub">Inspect a public YouTube video or Shorts link to see genuinely available formats</p>
+                            </div>
+                        </div>
+                        <label for="ytUrlInput" class="sr-only">YouTube Video or Shorts URL</label>
+                        <div class="url-row">
+                            <input
+                                id="ytUrlInput"
+                                type="url"
+                                placeholder="Paste YouTube video or Shorts URL (youtube.com/watch?v=..., youtu.be/..., /shorts/...)"
+                                autocomplete="off"
+                                required
+                            />
+                            <button type="button" id="ytPasteBtn" class="btn btn-ghost">Paste</button>
+                            <button type="submit" id="ytInspectBtn" class="btn btn-primary">Inspect Video</button>
+                        </div>
+                        <div class="options-row">
+                            <div class="option-group">
+                                <label for="ytFilenameInput">Custom Filename (optional)</label>
+                                <input id="ytFilenameInput" type="text" placeholder="Auto-detect from video title" />
+                            </div>
+                        </div>
+                    </form>
+
+                    <div id="ytStatusBanner" class="status-banner hidden" role="alert"></div>
+
+                    <div id="ytComplianceBox" class="yt-compliance-box">
+                        <p><strong>Authorized Use Only:</strong> Save only publicly accessible videos you own, have permission to download, or are licensed for reuse. This tool does not bypass YouTube login walls, private/members-only restrictions, DRM, or anti-bot protections.</p>
+                        <p class="yt-compliance-sub">Downloading your own uploaded videos? Use official <a href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Studio</a> or <a href="https://takeout.google.com/" target="_blank" rel="noopener noreferrer">Google Takeout</a> (the YouTube Data API provides metadata only, not video media files).</p>
                     </div>
+                </section>
 
-                    <div class="content-type-bar">
-                        <div class="content-type-header">
-                            <span class="content-type-label">Content Type in Link</span>
-                            <span id="contentTypeHint" class="content-type-hint">Automatically detects video, image, audio, or direct file</span>
-                        </div>
-                        <div class="content-type-pills" id="contentTypePills" role="radiogroup" aria-label="Content Type">
-                            <button type="button" class="type-pill active" data-content-type="auto">Auto-Detect</button>
-                            <button type="button" class="type-pill" data-content-type="video">Video (4K / 1080p)</button>
-                            <button type="button" class="type-pill" data-content-type="image">Image / Photo</button>
-                            <button type="button" class="type-pill" data-content-type="audio">Audio (MP3)</button>
-                            <button type="button" class="type-pill" data-content-type="document">Document / File</button>
-                            <button type="button" class="type-pill" data-content-type="webpage">Webpage (HTML / Assets)</button>
-                        </div>
-                    </div>
-
-                    <div class="options-row">
-                        <div class="option-group" id="qualityGroup">
-                            <label for="qualitySelect">Target Quality</label>
-                            <select id="qualitySelect">
-                                <option value="4k" selected>4K Ultra HD (up to 2160p)</option>
-                                <option value="max">Max Available (4K / 8K)</option>
-                                <option value="1440p">2K QHD (1440p)</option>
-                                <option value="1080p">Full HD (1080p)</option>
-                                <option value="720p">HD (720p)</option>
-                                <option value="audio">Audio Only (MP3)</option>
-                            </select>
-                        </div>
-
-                        <div class="option-group" id="containerGroup">
-                            <label for="containerSelect">Video Format</label>
-                            <select id="containerSelect">
-                                <option value="mp4" selected>MP4 (Universal)</option>
-                                <option value="mkv">MKV (Best codec compatibility)</option>
-                                <option value="webm">WEBM</option>
-                            </select>
-                        </div>
-
-                        <div class="option-group hidden" id="cookiesGroup">
-                            <label for="cookiesSelect">Browser Cookies (Local Dev Only)</label>
-                            <select id="cookiesSelect">
-                                <option value="" selected>None (Public links)</option>
-                                <option value="chrome">Google Chrome</option>
-                                <option value="safari">Safari</option>
-                                <option value="firefox">Firefox</option>
-                                <option value="brave">Brave</option>
-                                <option value="edge">Microsoft Edge</option>
-                            </select>
-                        </div>
-
-                        <div class="option-group">
-                            <label for="filenameInput">Custom Filename (optional)</label>
-                            <input id="filenameInput" type="text" placeholder="Auto-detect from link" />
-                        </div>
-                    </div>
-                </form>
-
-                <div id="statusBanner" class="status-banner hidden"></div>
-            </section>
-
-            <section id="previewCard" class="card preview-card hidden"></section>
+                <section id="ytPreviewCard" class="card preview-card hidden"></section>
+            </div>
 
             <section class="card">
                 <div class="section-header">

@@ -205,6 +205,7 @@ class JobManager extends EventEmitter {
         customFilename = "",
         forceDirect = false,
         contentType = "auto",
+        explicitFormat = null,
     }) {
         if (!isValidGuestId(guestId)) {
             throw new Error("Invalid guest session.");
@@ -277,6 +278,7 @@ class JobManager extends EventEmitter {
                 customFilename,
                 forceDirect: Boolean(forceDirect),
                 contentType: normalizedType,
+                explicitFormat,
             },
         };
 
@@ -833,12 +835,30 @@ class JobManager extends EventEmitter {
         });
     }
 
-    _buildFormatSelector(quality, hasFfmpeg, container = "mp4") {
+    _buildFormatSelector(quality, hasFfmpeg, container = "mp4", explicitFormat = null) {
+        if (explicitFormat && explicitFormat.formatSelector) {
+            if (explicitFormat.extractMp3) {
+                return {
+                    format: explicitFormat.formatSelector,
+                    formatSort: null,
+                    extraArgs: ["-x", "--audio-format", "mp3", "--audio-quality", "0"],
+                    isAudioOnly: true,
+                };
+            }
+            return {
+                format: explicitFormat.formatSelector,
+                formatSort: null,
+                extraArgs: [],
+                isAudioOnly: Boolean(explicitFormat.isAudioOnly),
+            };
+        }
+
         if (quality === "audio") {
             return {
                 format: "bestaudio/best",
                 formatSort: null,
                 extraArgs: ["-x", "--audio-format", "mp3", "--audio-quality", "0"],
+                isAudioOnly: true,
             };
         }
 
@@ -861,6 +881,7 @@ class JobManager extends EventEmitter {
             format: hasFfmpeg ? "bestvideo+bestaudio/best" : "best[ext=mp4]/best",
             formatSort: sortParts.length > 0 ? sortParts.join(",") : null,
             extraArgs: [],
+            isAudioOnly: false,
         };
     }
 
@@ -870,13 +891,20 @@ class JobManager extends EventEmitter {
         const expectedGeneration = Number.isInteger(opts.breakerGeneration)
             ? opts.breakerGeneration
             : youtubeCircuitBreaker.getGeneration();
-        const { quality = "4k", container = "mp4", cookiesBrowser = "", customFilename = "" } = opts;
+        const {
+            quality = "4k",
+            container = "mp4",
+            cookiesBrowser = "",
+            customFilename = "",
+            explicitFormat = null,
+        } = opts;
         const allowedContainers = new Set(["mp4", "mkv", "webm"]);
         const mergeFormat = allowedContainers.has(container) ? container : "mp4";
-        const { format, formatSort, extraArgs } = this._buildFormatSelector(
+        const { format, formatSort, extraArgs, isAudioOnly } = this._buildFormatSelector(
             quality,
             Boolean(ffmpegPath),
-            mergeFormat
+            mergeFormat,
+            explicitFormat
         );
 
         const stagingDir = path.join(guestDir, `.staging_${id}`);
@@ -906,7 +934,9 @@ class JobManager extends EventEmitter {
             format,
             ...(formatSort ? ["-S", formatSort] : []),
             ...extraArgs,
-            ...(quality !== "audio" && ffmpegPath ? ["--merge-output-format", mergeFormat] : []),
+            ...(quality !== "audio" && !isAudioOnly && ffmpegPath
+                ? ["--merge-output-format", mergeFormat]
+                : []),
             ...(ffmpegPath ? ["--ffmpeg-location", ffmpegPath] : []),
             ...buildCookieArgs(cookiesBrowser),
             "-o",

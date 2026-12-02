@@ -8,6 +8,7 @@ const config = require("./src/config");
 const { getBinaryStatus } = require("./src/binaries");
 const { requireGuestSession } = require("./src/guestSession");
 const { analyzeUrl } = require("./src/analyzer");
+const { inspectYouTubeVideo, startYouTubeDownload } = require("./src/youtubeModule");
 const jobManager = require("./src/jobManager");
 const storage = require("./src/storage");
 
@@ -150,6 +151,61 @@ app.post("/api/downloads", requireGuestSession, downloadLimiter, async (req, res
             res.setHeader("Retry-After", String(err.retryAfterSeconds));
         }
         res.status(err.statusCode || 400).json({ error: err.message || "Unable to start download" });
+    }
+});
+
+app.post(
+    "/api/youtube/inspect",
+    globalAnalyzeIpLimiter,
+    requireGuestSession,
+    analyzeLimiter,
+    async (req, res) => {
+        try {
+            const { url, cookiesBrowser, cookiesTxt } = req.body || {};
+            const result = await inspectYouTubeVideo(url, { cookiesBrowser, cookiesTxt });
+            res.json(result);
+        } catch (err) {
+            if (err.statusCode === 429 && err.retryAfterSeconds) {
+                res.setHeader("Retry-After", String(err.retryAfterSeconds));
+            }
+            res.status(err.statusCode || 400).json({
+                error: err.message || "Unable to inspect YouTube URL",
+            });
+        }
+    }
+);
+
+app.post("/api/youtube/downloads", requireGuestSession, downloadLimiter, async (req, res) => {
+    try {
+        const {
+            url,
+            formatSelector,
+            kind,
+            container,
+            extractMp3,
+            cookiesBrowser,
+            cookiesTxt,
+            customFilename,
+        } = req.body || {};
+        const job = await startYouTubeDownload(jobManager, {
+            guestId: req.guestId,
+            url,
+            formatSelector,
+            kind,
+            container,
+            extractMp3: Boolean(extractMp3),
+            cookiesBrowser,
+            cookiesTxt,
+            customFilename,
+        });
+        res.status(202).json(serializeJob(job));
+    } catch (err) {
+        if (err.statusCode === 429 && err.retryAfterSeconds) {
+            res.setHeader("Retry-After", String(err.retryAfterSeconds));
+        }
+        res.status(err.statusCode || 400).json({
+            error: err.message || "Unable to start YouTube download",
+        });
     }
 });
 

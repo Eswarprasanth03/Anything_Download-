@@ -27,6 +27,17 @@ const previewModalBody = document.getElementById("previewModalBody");
 const previewModalOpenTab = document.getElementById("previewModalOpenTab");
 const previewModalSaveBtn = document.getElementById("previewModalSaveBtn");
 const closePreviewModalBtn = document.getElementById("closePreviewModalBtn");
+const tabUniversalBtn = document.getElementById("tabUniversalBtn");
+const tabYoutubeBtn = document.getElementById("tabYoutubeBtn");
+const universalSection = document.getElementById("universalSection");
+const youtubeSection = document.getElementById("youtubeSection");
+const ytInspectForm = document.getElementById("ytInspectForm");
+const ytUrlInput = document.getElementById("ytUrlInput");
+const ytPasteBtn = document.getElementById("ytPasteBtn");
+const ytInspectBtn = document.getElementById("ytInspectBtn");
+const ytFilenameInput = document.getElementById("ytFilenameInput");
+const ytStatusBanner = document.getElementById("ytStatusBanner");
+const ytPreviewCard = document.getElementById("ytPreviewCard");
 
 const jobsMap = new Map();
 let selectedContentType = "auto";
@@ -139,6 +150,265 @@ function showBanner(message, type = "info") {
 
 function hideBanner() {
     statusBanner.classList.add("hidden");
+}
+
+function showYtBanner(message, type = "info") {
+    ytStatusBanner.textContent = message;
+    ytStatusBanner.className = `status-banner ${type}`;
+    ytStatusBanner.classList.remove("hidden");
+}
+
+function hideYtBanner() {
+    ytStatusBanner.classList.add("hidden");
+}
+
+function switchDownloaderMode(mode) {
+    const isYoutube = mode === "youtube";
+    tabUniversalBtn.classList.toggle("active", !isYoutube);
+    tabUniversalBtn.setAttribute("aria-selected", String(!isYoutube));
+    tabYoutubeBtn.classList.toggle("active", isYoutube);
+    tabYoutubeBtn.setAttribute("aria-selected", String(isYoutube));
+    universalSection.classList.toggle("hidden", isYoutube);
+    youtubeSection.classList.toggle("hidden", !isYoutube);
+}
+
+function safeExternalUrl(rawUrl) {
+    try {
+        const parsed = new URL(String(rawUrl || ""));
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            return parsed.toString();
+        }
+    } catch {
+        // Invalid URL
+    }
+    return null;
+}
+
+function parseClientYouTubeUrl(rawUrl) {
+    let parsed;
+    try {
+        parsed = new URL(String(rawUrl || "").trim());
+    } catch {
+        return { valid: false, error: "Please enter a valid http:// or https:// YouTube URL." };
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return { valid: false, error: "Only http:// and https:// YouTube URLs are supported." };
+    }
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    const allowedHosts = new Set([
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+    ]);
+    if (!allowedHosts.has(host)) {
+        return {
+            valid: false,
+            error: "Unsupported link. Please paste a youtube.com, youtu.be, or music.youtube.com video or Shorts URL.",
+        };
+    }
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    let videoId = null;
+    if (host === "youtu.be") {
+        videoId = segments[0] || null;
+    } else if (segments[0] === "watch" || parsed.pathname === "/" || parsed.searchParams.has("v")) {
+        videoId = parsed.searchParams.get("v");
+    } else if (
+        segments.length >= 2 &&
+        (segments[0] === "shorts" || segments[0] === "live" || segments[0] === "embed" || segments[0] === "v")
+    ) {
+        videoId = segments[1];
+    }
+    if (!videoId || !/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+        return {
+            valid: false,
+            error: "Please paste a direct YouTube video or YouTube Shorts link containing a video ID.",
+        };
+    }
+    return { valid: true, videoId };
+}
+
+async function inspectYouTubeLink(e) {
+    if (e) e.preventDefault();
+    const rawUrl = ytUrlInput.value.trim();
+    if (!rawUrl) {
+        showYtBanner("Please paste a YouTube video or Shorts URL first.", "error");
+        return;
+    }
+    const check = parseClientYouTubeUrl(rawUrl);
+    if (!check.valid) {
+        ytPreviewCard.classList.add("hidden");
+        showYtBanner(check.error, "error");
+        return;
+    }
+
+    hideYtBanner();
+    ytInspectBtn.disabled = true;
+    ytInspectBtn.textContent = "Inspecting...";
+    ytPreviewCard.classList.add("hidden");
+
+    try {
+        const res = await apiFetch("/api/youtube/inspect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                url: rawUrl,
+                ...(localBrowserCookiesAllowed && cookiesSelect.value
+                    ? { cookiesBrowser: cookiesSelect.value }
+                    : {}),
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.error || "Unable to inspect this YouTube link.");
+        }
+        renderYouTubePreview(data);
+    } catch (err) {
+        showYtBanner(err.message, "error");
+    } finally {
+        ytInspectBtn.disabled = false;
+        ytInspectBtn.textContent = "Inspect Video";
+    }
+}
+
+function renderYouTubeFormatRows(options, canonicalUrl) {
+    if (!Array.isArray(options) || options.length === 0) {
+        return `<div class="empty-state">No formats available in this category.</div>`;
+    }
+    return options
+        .map((opt) => {
+            const metaBits = [];
+            if (opt.kind === "video") {
+                if (opt.resolution) metaBits.push(opt.resolution);
+                if (opt.fps) metaBits.push(`${opt.fps}fps`);
+                if (opt.requiresMerge) metaBits.push("Merged A/V");
+            } else {
+                if (opt.abr) metaBits.push(`${opt.abr} kbps`);
+                if (opt.extractMp3) metaBits.push("FFmpeg MP3");
+            }
+            metaBits.push(opt.filesize ? formatBytes(opt.filesize) : "Size unknown");
+
+            return `
+                <div class="yt-format-row">
+                    <div class="yt-format-meta">
+                        <span class="yt-format-title">${escapeHtml(opt.label)}</span>
+                        <span class="yt-format-sub">${escapeHtml(metaBits.join(" · "))}</span>
+                    </div>
+                    <button
+                        type="button"
+                        class="btn ${opt.exceedsMaxSize ? "btn-ghost" : "btn-primary"} btn-sm"
+                        data-yt-url="${escapeHtml(canonicalUrl)}"
+                        data-yt-selector="${escapeHtml(opt.formatSelector)}"
+                        data-yt-kind="${escapeHtml(opt.kind)}"
+                        data-yt-container="${escapeHtml(opt.container)}"
+                        data-yt-mp3="${opt.extractMp3 ? "1" : "0"}"
+                        ${opt.exceedsMaxSize ? "disabled" : ""}
+                    >
+                        ${opt.exceedsMaxSize ? "Too Large" : "Download"}
+                    </button>
+                </div>
+            `;
+        })
+        .join("");
+}
+
+function renderYouTubePreview(data) {
+    const thumb = safeExternalUrl(data.thumbnail);
+    const channelHref = safeExternalUrl(data.channelUrl);
+    const duration = formatDuration(data.duration);
+    const videoRows = renderYouTubeFormatRows(data.formats?.video || [], data.url);
+    const audioRows = renderYouTubeFormatRows(data.formats?.audio || [], data.url);
+
+    const channelBadge = data.channel
+        ? channelHref
+            ? `<span class="pill pill-muted"><a class="yt-channel-link" href="${escapeHtml(channelHref)}" target="_blank" rel="noopener noreferrer">${escapeHtml(data.channel)}</a></span>`
+            : `<span class="pill pill-muted">${escapeHtml(data.channel)}</span>`
+        : "";
+
+    ytPreviewCard.innerHTML = `
+        <div>
+            <div class="preview-layout">
+                ${thumb ? `<img class="preview-thumb" src="${escapeHtml(thumb)}" alt="${escapeHtml(data.title)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" />` : ""}
+                <div class="preview-info">
+                    <h3>${escapeHtml(data.title)}</h3>
+                    <div class="preview-meta">
+                        <span class="pill pill-ok">${data.isShort ? "YouTube Shorts" : "YouTube Video"}</span>
+                        <span class="pill pill-muted">ID: ${escapeHtml(data.videoId)}</span>
+                        ${channelBadge}
+                        ${duration ? `<span class="pill pill-muted">${duration}</span>` : ""}
+                    </div>
+                </div>
+            </div>
+            <div class="yt-format-groups">
+                <div class="yt-format-group">
+                    <h4><span>Video Formats</span><span class="pill pill-muted">${(data.formats?.video || []).length}</span></h4>
+                    <div class="yt-format-list">${videoRows}</div>
+                </div>
+                <div class="yt-format-group">
+                    <h4><span>Audio Formats</span><span class="pill pill-muted">${(data.formats?.audio || []).length}</span></h4>
+                    <div class="yt-format-list">${audioRows}</div>
+                </div>
+            </div>
+        </div>
+    `;
+    ytPreviewCard.classList.remove("hidden");
+
+    ytPreviewCard.querySelectorAll("[data-yt-selector]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            startYouTubeFormatDownload(
+                {
+                    url: btn.getAttribute("data-yt-url"),
+                    formatSelector: btn.getAttribute("data-yt-selector"),
+                    kind: btn.getAttribute("data-yt-kind"),
+                    container: btn.getAttribute("data-yt-container"),
+                    extractMp3: btn.getAttribute("data-yt-mp3") === "1",
+                },
+                btn
+            );
+        });
+    });
+}
+
+async function startYouTubeFormatDownload(opt, triggerBtn) {
+    hideYtBanner();
+    const originalText = triggerBtn?.textContent || "Download";
+    if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.textContent = "Queuing...";
+    }
+
+    try {
+        const res = await apiFetch("/api/youtube/downloads", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                url: opt.url,
+                formatSelector: opt.formatSelector,
+                kind: opt.kind,
+                container: opt.container,
+                extractMp3: opt.extractMp3,
+                customFilename: ytFilenameInput.value.trim(),
+                ...(localBrowserCookiesAllowed && cookiesSelect.value
+                    ? { cookiesBrowser: cookiesSelect.value }
+                    : {}),
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.error || "Unable to start YouTube download.");
+        }
+        jobsMap.set(data.id, data);
+        renderJobs();
+        showYtBanner("Download queued below under Active & Recent Downloads.", "info");
+    } catch (err) {
+        showYtBanner(err.message, "error");
+    } finally {
+        if (triggerBtn) {
+            triggerBtn.disabled = false;
+            triggerBtn.textContent = originalText;
+        }
+    }
 }
 
 async function loadHealth() {
@@ -674,6 +944,18 @@ downloadForm.addEventListener("submit", (e) => {
     e.preventDefault();
     startDownload();
 });
+
+tabUniversalBtn.addEventListener("click", () => switchDownloaderMode("universal"));
+tabYoutubeBtn.addEventListener("click", () => switchDownloaderMode("youtube"));
+ytPasteBtn.addEventListener("click", async () => {
+    try {
+        const text = await navigator.clipboard.readText();
+        if (text) ytUrlInput.value = text.trim();
+    } catch {
+        showYtBanner("Clipboard read was blocked by your browser — paste manually.", "info");
+    }
+});
+ytInspectForm.addEventListener("submit", inspectYouTubeLink);
 
 function closeFilePreviewModal() {
     previewModalBody.innerHTML = "";

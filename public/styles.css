@@ -123,6 +123,131 @@ h1 {
     min-width: 0;
 }
 
+.mode-tabs {
+    display: inline-flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.mode-tab {
+    background: rgba(19, 26, 42, 0.9);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 16px;
+    min-height: 42px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.mode-tab:hover {
+    color: var(--text);
+    border-color: rgba(99, 102, 241, 0.5);
+}
+
+.mode-tab.active {
+    background: var(--accent);
+    color: white;
+    border-color: var(--accent);
+}
+
+.mode-section {
+    display: grid;
+    gap: 20px;
+    min-width: 0;
+}
+
+.yt-compliance-box {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(11, 15, 25, 0.65);
+    font-size: 0.82rem;
+    color: var(--muted);
+    display: grid;
+    gap: 6px;
+}
+
+.yt-compliance-box a {
+    color: #a5b4fc;
+    text-decoration: underline;
+}
+
+.yt-compliance-sub {
+    font-size: 0.78rem;
+}
+
+.yt-channel-link {
+    color: #c7d2fe;
+    text-decoration: none;
+}
+
+.yt-channel-link:hover {
+    text-decoration: underline;
+}
+
+.yt-format-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    margin-top: 16px;
+}
+
+.yt-format-group {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    display: grid;
+    gap: 10px;
+    align-content: start;
+}
+
+.yt-format-group h4 {
+    font-size: 0.92rem;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.yt-format-list {
+    display: grid;
+    gap: 8px;
+}
+
+.yt-format-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+}
+
+.yt-format-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.yt-format-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.yt-format-sub {
+    font-size: 0.76rem;
+    color: var(--muted);
+}
+
 .card {
     background: rgba(19, 26, 42, 0.9);
     border: 1px solid var(--border);

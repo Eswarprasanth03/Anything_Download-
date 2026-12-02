@@ -991,6 +991,7 @@ async function analyzeUrl(rawUrl, options = {}) {
 
 module.exports = {
     analyzeUrl,
+    runYtDlpJson,
     normalizeContentType,
     isKnownMediaHost,
     probeDirectHttp,
